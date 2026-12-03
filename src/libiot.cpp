@@ -119,61 +119,37 @@ String getMacAddress() {
  * Función que se ejecuta cuando se establece conexión con el servidor MQTT
  */
 void reconnect() {
-  while (!client.connected()) { //Mientras no esté conectado al servidor MQTT
-    Serial.println("=== Intentando conectar a MQTT ===");
-    Serial.print("Servidor: ");
-    Serial.println(mqtt_server);
-    Serial.print("Puerto: ");
-    Serial.println(mqtt_port);
-    Serial.print("Usuario: ");
-    Serial.println(mqtt_user);
-    Serial.print("Client ID: ");
-    Serial.println(client_id);
-    Serial.print("Conectando...");
-    if (client.connect(client_id, mqtt_user, mqtt_password)) { //Intenta conectarse al servidor MQTT
-      Serial.println(" ✓ CONECTADO");
-      
-      // CRÍTICO: Reconfigurar el callback después de reconectar
-      client.setCallback(receivedCallback);
-      Serial.println("✓ Callback reconfigurado después de reconexión");
-      
-      // Imprimir versión del firmware al conectar (usar versión guardada)
-      String firmwareVersion = getFirmwareVersion();
-      Serial.print("Firmware: ");
-      Serial.println(firmwareVersion);
-      
-      Serial.println("=== Suscripciones MQTT ===");
-      // Se suscribe al tópico de suscripción con QoS 1
-      bool subResult = client.subscribe(MQTT_TOPIC_SUB, 1);
-      if (subResult) {
-        Serial.println("✓ Suscrito exitosamente a " + String(MQTT_TOPIC_SUB));
-      } else {
-        Serial.println("✗ Error al suscribirse a " + String(MQTT_TOPIC_SUB));
-      }
-      
-      // Procesar mensajes para confirmar suscripciones
-      client.loop();
-      delay(100); // Dar tiempo para procesar
-      
-      setupOTA(client); //Configura la funcionalidad OTA
-      
-      // Procesar mensajes nuevamente después de suscribirse a OTA
-      client.loop();
-      delay(100);
-      
-      Serial.println("==========================");
-      Serial.println("Listo para recibir mensajes MQTT");
-    } else {
-      Serial.println(" ✗ FALLÓ");
-      Serial.println("Problema con la conexión, revise los valores de las constantes MQTT");
-      int state = client.state();
-      Serial.print("Código de error = ");
-      alert = "MQTT error: " + String(state);
-      Serial.println(state);
-      if ( client.state() == MQTT_CONNECT_UNAUTHORIZED ) ESP.deepSleep(0);
-      delay(5000); // Espera 5 segundos antes de volver a intentar
+    while (!client.connected()) {
+
+        // PASO 1: Configurar el certificado raíz
+        // Esto le dice al ESP32 qué autoridad certificadora confiar
+        espClient.setCACert(root_ca);
+
+        // PASO 2: Intentar la conexión MQTT
+        // El cliente_id identifica a este dispositivo en el broker
+        String client_id = getMacAddress();  // "ESP32-A1B2C3D4E5F6"
+
+        if (client.connect(client_id.c_str(), mqtt_user, mqtt_password)) {
+            // PASO 3: Conexión exitosa — suscribirse al tópico de entrada
+            client.subscribe(MQTT_TOPIC_SUB, 1);  // QoS 1
+
+            Serial.println("Conectado al broker MQTT con TLS ✓");
+        } else {
+            // PASO 4: Conexión fallida
+            int state = client.state();
+
+            if (state == -4) {
+                Serial.println("Timeout — broker no responde");
+            } else if (state == 5) {
+                // Credenciales incorrectas — dormir 5 minutos
+                // para no saturar el broker con intentos fallidos
+                Serial.println("Credenciales inválidas — deep sleep");
+                esp_deep_sleep(300 * 1000000ULL);  // 5 minutos en microsegundos
+            }
+
+            delay(5000);  // esperar 5 segundos antes de reintentar
+        }
     }
-  }
 }
 
 
@@ -193,28 +169,28 @@ void startI2C() {
 }
 
 void setupIoT() {
-  espClient.setCACert(root_ca); //Configura el certificado raíz de la autoridad de certificación
-  client.setServer(mqtt_server, mqtt_port);   //Configura el servidor MQTT y el puerto seguro
-  
-  // Configurar buffer más grande para mensajes grandes (por defecto es 256 bytes)
-  client.setBufferSize(1024);
-  
-  client.setCallback(receivedCallback);       //Configura la función que se ejecutará cuando lleguen mensajes a la suscripción
-  Serial.println("=== Configuración MQTT ===");
-  Serial.print("Servidor MQTT: ");
-  Serial.println(mqtt_server);
-  Serial.print("Puerto MQTT: ");
-  Serial.println(mqtt_port);
-  Serial.print("Usuario MQTT: ");
-  Serial.println(mqtt_user);
-  Serial.print("Client ID: ");
-  Serial.println(client_id);
-  Serial.print("Buffer size: ");
-  Serial.println(client.getBufferSize());
-  Serial.println("Callback MQTT configurado: receivedCallback");
-  Serial.println("==========================");
-  setTime();                    //Ajusta el tiempo del dispositivo con servidores SNTP
-  setupSHT();                   //Configura el sensor SHT21
+    // 1. Inicializar el bus I2C para el sensor SHT21 y la pantalla OLED
+    //    SDA = GPIO8, SCL = GPIO9 (pines I2C del ESP32-S3)
+    Wire.begin(8, 9);
+
+    // 2. Configurar el certificado TLS
+    espClient.setCACert(root_ca);
+
+    // 3. Configurar el cliente MQTT
+    client.setServer(mqtt_server, mqtt_port);  // 8883 con TLS
+
+    // 4. Aumentar el buffer de mensajes MQTT
+    //    Por defecto el buffer es 256 bytes — muy pequeño para JSON con el certificado
+    client.setBufferSize(1024);
+
+    // 5. Registrar el callback para mensajes entrantes
+    client.setCallback(receivedCallback);
+
+    // 6. Sincronizar la hora con servidores NTP
+    setTime();
+
+    // 7. Inicializar el sensor SHT21
+    setupSHT();
 }
 
 

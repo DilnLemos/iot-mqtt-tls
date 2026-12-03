@@ -9,6 +9,7 @@ import os
 Import("env")
 
 OPCIONALES = {
+    "MQTT_PORT": "numero",  # puerto del broker; sin el, vale 8883 (secrets.cpp)
     "I2C_SDA": "numero",    # pin SDA del bus I2C
     "I2C_SCL": "numero",    # pin SCL del bus I2C
     "OTA_MODEL": "texto",   # modelo de placa en el canal flota/<modelo>/ota
